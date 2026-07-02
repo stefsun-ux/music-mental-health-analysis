@@ -1,0 +1,14 @@
+# requirements.txt
+# 运行本项目所需的 Python 依赖包
+# 安装方式：pip install -r requirements.txt
+# 注意：必须使用 NumPy 1.x 和 Pandas 1.x
+# 因为 NumPy 2.x / Pandas 2.x 与当前版本的 matplotlib/seaborn 存在兼容问题
+
+numpy>=1.21.0,<2.0.0
+pandas>=1.5.0,<2.0.0
+matplotlib>=3.5.0
+seaborn>=0.12.0
+scikit-learn>=1.1.0
+
+# 可选（用于显示图形，通常已随 matplotlib 安装）
+# scipy>=1.7.0
