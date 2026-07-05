@@ -9,7 +9,8 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 import seaborn as sns
-
+import matplotlib
+matplotlib.use('Agg')
 # ===== 强制使用中文字体 =====
 plt.rcParams['font.sans-serif'] = ['Microsoft YaHei']   # 或 'SimHei'
 plt.rcParams['axes.unicode_minus'] = False              # 解决负号显示
@@ -34,25 +35,48 @@ def plot_mental_health_distributions(df):
     fig.suptitle('Distribution of Mental Health Indicators\n(心理健康指标分布)', fontsize=14, fontweight='bold')
 
     cols_titles = [
-        ('Anxiety',    'Anxiety (焦虑)',    'steelblue'),
+        ('Anxiety', 'Anxiety (焦虑)', 'steelblue'),
         ('Depression', 'Depression (抑郁)', 'tomato'),
-        ('Insomnia',   'Insomnia (失眠)',   'mediumseagreen'),
-        ('OCD',        'OCD (强迫症)',      'mediumpurple'),
+        ('Insomnia', 'Insomnia (失眠)', 'mediumseagreen'),
+        ('OCD', 'OCD (强迫症)', 'mediumpurple'),
     ]
+
     for ax, (col, title, color) in zip(axes.flatten(), cols_titles):
-        sns.histplot(df[col].values, bins=11, kde=True, ax=ax, color=color, edgecolor='white')
+        # 获取该列数据，去除 NaN
+        data = df[col].dropna()
+
+        # 统计 0-10 每个分数出现的次数，并用标准差作为误差
+        # 误差棒 = 每个分数值对应的原始数据的标准差（反映数据在该分数点的离散程度）
+        # 但这里我们换个方式：因为数据是单列，误差棒用"该分数组内数值的波动"没有意义（每个分数点只有一个值）
+        # 所以更合理的是：用整体均值的标准误，或者干脆展示该分数点计数的不确定性（泊松误差）
+        # 这里采用泊松误差（sqrt(count)），适合计数数据
+        counts = []
+        errors = []
+        scores = range(0, 11)
+        for s in scores:
+            count = (data == s).sum()
+            counts.append(count)
+            errors.append(np.sqrt(count))  # 泊松误差
+
+        # 绘制柱状图
+        bars = ax.bar(scores, counts, color=color, edgecolor='white', alpha=0.8)
+
+        # 添加误差棒
+        ax.errorbar(scores, counts, yerr=errors, fmt='none', ecolor='black', capsize=3, elinewidth=1.2)
+
+        # 添加均值线
+        mean_val = data.mean()
+        ax.axvline(mean_val, color='black', linestyle='--', linewidth=1.2, label=f'Mean={mean_val:.1f}')
+
         ax.set_title(title, fontsize=11)
         ax.set_xlabel('Score (0–10)')
         ax.set_ylabel('Count')
-        # 标注均值线
-        mean_val = df[col].mean()
-        ax.axvline(mean_val, color='black', linestyle='--', linewidth=1.2, label=f'Mean={mean_val:.1f}')
+        ax.set_xticks(range(0, 11))
         ax.legend(fontsize=9)
 
     plt.tight_layout()
     save_path = 'results/01_mental_health_distributions.png'
-    plt.savefig(save_path, dpi=150, bbox_inches='tight')
-    #plt.show()
+    plt.savefig(save_path, dpi=150, bbox_inches='tight', format='png')
     print(f"  [已保存] {save_path}")
 
 
@@ -97,7 +121,7 @@ def plot_genre_vs_mental_health(df):
 
     plt.tight_layout()
     save_path = 'results/02_genre_vs_mental_health.png'
-    plt.savefig(save_path, dpi=150, bbox_inches='tight')
+    plt.savefig(save_path, dpi=150, bbox_inches='tight',format='png')
     #plt.show()
     print(f"  [已保存] {save_path}")
 
@@ -106,34 +130,50 @@ def plot_genre_vs_mental_health(df):
 # 图3：每日听歌时长与心理健康得分的散点图
 # ─────────────────────────────────────────────
 def plot_hours_vs_mental_health(df):
-    """
-    绘制每日听歌时长（Hours per day）与焦虑、抑郁得分的散点图，
-    并叠加线性趋势线，初步判断两者之间的线性关系。
-    """
-    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
-    fig.suptitle('Hours per Day vs Mental Health Scores\n(每日听歌时长与心理健康得分的关系)',
-                 fontsize=13, fontweight='bold')
+    clean_df = df[['Hours per day', 'Anxiety', 'Depression']].dropna()
 
-    for ax, col, color in zip(axes, ['Anxiety', 'Depression'], ['steelblue', 'tomato']):
-        sns.scatterplot(x='Hours per day', y=col, data=df, ax=ax, alpha=0.45,
-                        color=color, edgecolor='white', s=40)
-        # 添加 OLS 趋势线
-        z = np.polyfit(df['Hours per day'], df[col], 1)
-        p = np.poly1d(z)
-        x_line = np.linspace(df['Hours per day'].min(), df['Hours per day'].max(), 100)
-        ax.plot(x_line, p(x_line), 'r--', linewidth=1.5, label=f'Trend (slope={z[0]:.3f})')
+    fig, axes = plt.subplots(1, 2, figsize=(12, 5))
+    fig.suptitle(
+        'Hours per Day vs Mental Health Scores\n(每日听歌时长与心理健康得分的关系)',
+        fontsize=13, fontweight='bold'
+    )
+
+    configs = [('Anxiety', 'steelblue'), ('Depression', 'tomato')]
+
+    rng = np.random.default_rng(42)   # 固定随机种子，结果可复现
+
+    for ax, (col, color) in zip(axes, configs):
+        x = clean_df['Hours per day'].values.astype(float)
+        y = clean_df[col].values.astype(float)
+
+        # ✅ 核心修复：给 x/y 加小幅抖动，打散重叠点
+        x_jit = x + rng.uniform(-0.3, 0.3, size=len(x))
+        y_jit = y + rng.uniform(-0.25, 0.25, size=len(y))
+
+        ax.scatter(x_jit, y_jit,
+                   alpha=0.35, color=color,
+                   edgecolor='none', s=25, zorder=2)
+
+        # 趋势线仍用原始值计算，不用 jitter 值
+        if len(x) > 1:
+            z    = np.polyfit(x, y, 1)
+            p    = np.poly1d(z)
+            r2   = np.corrcoef(x, y)[0, 1] ** 2
+            x_line = np.linspace(x.min(), x.max(), 200)
+            ax.plot(x_line, p(x_line), 'r--', linewidth=1.8,
+                    label=f'slope={z[0]:.3f},  R²={r2:.3f}')
+
         ax.set_title(f'Hours per Day vs {col}')
         ax.set_xlabel('Hours per Day')
         ax.set_ylabel(f'{col} Score')
+        ax.grid(True, linestyle='--', alpha=0.4)
         ax.legend(fontsize=9)
 
     plt.tight_layout()
-    save_path = 'results/03_hours_vs_mental_health.png'
+    save_path =  'results/03_hours_vs_mental_health.png'
     plt.savefig(save_path, dpi=150, bbox_inches='tight')
-    #plt.show()
+    plt.close(fig)
     print(f"  [已保存] {save_path}")
-
-
 # ─────────────────────────────────────────────
 # 图4：关键数值变量相关性热力图（扩展分析）
 # ─────────────────────────────────────────────
@@ -148,17 +188,15 @@ def plot_correlation_heatmap(df):
     corr_matrix = df[key_cols].corr()
 
     # 仅显示下三角，避免信息重复
-    mask = np.triu(np.ones_like(corr_matrix, dtype=bool))
-
     fig, ax = plt.subplots(figsize=(9, 7))
     sns.heatmap(corr_matrix, annot=True, fmt='.2f', cmap='coolwarm',
-                mask=mask, ax=ax, vmin=-1, vmax=1, center=0,
+                 ax=ax, vmin=-1, vmax=1, center=0,
                 square=True, linewidths=0.5, annot_kws={'size': 10})
     ax.set_title('Correlation Heatmap of Key Variables\n(关键变量相关系数热力图)', fontsize=12, fontweight='bold')
 
     plt.tight_layout()
     save_path = 'results/04_correlation_heatmap.png'
-    plt.savefig(save_path, dpi=150, bbox_inches='tight')
+    plt.savefig(save_path, dpi=150, bbox_inches='tight',format='png')
     #plt.show()
     print(f"  [已保存] {save_path}")
 
@@ -193,7 +231,7 @@ def plot_music_effects_analysis(df):
 
     plt.tight_layout()
     save_path = 'results/05_music_effects_analysis.png'
-    plt.savefig(save_path, dpi=150, bbox_inches='tight')
+    plt.savefig(save_path, dpi=150, bbox_inches='tight',format='png')
     #plt.show()
     print(f"  [已保存] {save_path}")
 
@@ -225,7 +263,7 @@ def plot_prediction_vs_actual(y_test_anx, y_pred_anx, y_test_dep, y_pred_dep):
 
     plt.tight_layout()
     save_path = 'results/06_prediction_vs_actual.png'
-    plt.savefig(save_path, dpi=150, bbox_inches='tight')
+    plt.savefig(save_path, dpi=150, bbox_inches='tight',format='png')
     #plt.show()
     print(f"  [已保存] {save_path}")
 
@@ -258,6 +296,6 @@ def plot_feature_importance(rf_anx, rf_dep, feature_names):
 
     plt.tight_layout()
     save_path = 'results/07_feature_importance.png'
-    plt.savefig(save_path, dpi=150, bbox_inches='tight')
+    plt.savefig(save_path, dpi=150, bbox_inches='tight',format='png')
     #plt.show()
     print(f"  [已保存] {save_path}")
